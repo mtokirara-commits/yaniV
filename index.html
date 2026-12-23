@@ -3105,6 +3105,12 @@ html body .sp-aura i{position:absolute;bottom:-20px;color:#ffe08a;line-height:1;
   .game-screen .score-grid-inner:has(>:nth-child(7)){--ch:15.5vh;}
 }
 </style>
+<style>
+.game-screen-wrap :is(.lc,.score-cell)[data-pid]{touch-action:manipulation;-webkit-user-select:none;user-select:none}
+@media (orientation:landscape){
+ html:not(.shell) body .phone:has(.land-screen){padding-inline:0!important}
+}
+</style>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><defs><linearGradient id="spRainbow" gradientUnits="userSpaceOnUse" x1="4" y1="4" x2="58" y2="58"><stop offset="0" stop-color="#ff4d6d"/><stop offset=".17" stop-color="#ff9f43"/><stop offset=".34" stop-color="#ffe14d"/><stop offset=".5" stop-color="#4dff88"/><stop offset=".67" stop-color="#4dd2ff"/><stop offset=".84" stop-color="#8a7bff"/><stop offset="1" stop-color="#ff5fd2"/></linearGradient></defs></svg>
@@ -3203,6 +3209,12 @@ function buildShell(){
     try{ const a = f.contentDocument && f.contentDocument.activeElement; if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return; }catch(e){} // 入力中（キーボード表示中）は大きさを変えない
     const W = window.innerWidth, H = window.innerHeight, cs = getComputedStyle(probe);
     const t = parseFloat(cs.paddingTop) || 0, r = W >= H ? parseFloat(cs.paddingRight) || 0 : 0, l = W >= H ? parseFloat(cs.paddingLeft) || 0 : 0, b = Math.min(parseFloat(cs.paddingBottom) || 0, 10); // 左右の安全領域は使わず画面の端まで
+    // iOSのブラウザがすでに左右の安全域を除外している場合は二重に引かない
+    const phoneBrowser = /iPhone|iPod/.test(navigator.userAgent) &&
+      !navigator.standalone && !matchMedia("(display-mode: standalone)").matches;
+    const outside = Math.max(screen.width,screen.height) - W;
+    const insetOutside = phoneBrowser && W > H && outside >= Math.max(1,l+r-1)
+      && (outside >= 2*Math.max(l,r)-1 || (l>0 && r>0));
     const aw = Math.max(100, W - l - r), ah = Math.max(100, H - t - b);
     const land = W >= H;
     bigFlag = false;
@@ -3218,7 +3230,7 @@ function buildShell(){
         dw = W / k; dh = H / k;
         const vm = Math.max(0, dh - Math.min(dh, CAPH)) / 2;    // 縦に余る分（基準の1.3倍まで使い、超えた分は上下の余白）
         const hm = Math.max(0, dw - Math.min(dw, RW * WTOL)) / 2; // 横に余る分（基準の1.1倍まで使い、超えた分は左右の余白）
-        ins = [Math.max(t / k, vm), Math.max(r / k, hm), Math.max(b / k, vm), Math.max(l / k, hm)];
+        ins = [Math.max(t / k, vm), Math.max(insetOutside ? 0 : r / k, hm), Math.max(b / k, vm), Math.max(insetOutside ? 0 : l / k, hm)];
       } else {
         const RW = 393, RH = 852, WTOL = 1.0, SYN_T = 52, SYN_B = 30;
         k = Math.min(4, Math.min(W / RW, H / RH));
@@ -4992,6 +5004,7 @@ function modalX(){
 function closeModal(){
   if (state.modal === "alarm") return;
   if (state.modal === "roulette" && state.roulette && state.roulette.forced) return;
+  if (state.modal === "roulette") state.roulette = null;
   if (state.modal === "merge"){ state.mergeFrom = null; state.mergeTo = null; }
   state.unmergeId = null; state.renameId = null;
   if (state.modal === "extra") state.xr = null;
@@ -6001,6 +6014,7 @@ function finishRoulette(){
   const R = state.roulette; if (!R || !R.order.length) return;
   const dir = R.dir || 1;
   R.forced = false;
+  state.roulette = null;
   if (R.onDone === "start"){ state.modal = null; doStartGame(R.order[0], dir); return; }
   // 席順は動かさず、開始者と向きだけ次のゲームに反映する
   const firstP = state.players.find(p => isActive(p) && p.name === R.order[0]);
@@ -10474,7 +10488,7 @@ function liveNameStart(sid){
   NS.off = YaniLiveHost.watchConn(sid, function(v){ NS.conn = v || {}; nsEval(); if (typeof liveConnChanged === "function") liveConnChanged(); });
   if (!NS.timer) NS.timer = setInterval(nsEval, 2000);
 }
-function nsBlocked(){ return !!(state.roulette || state.modal === "roulette" || state.conflict || state.saveBroken); }
+function nsBlocked(){ return !!(state.modal === "roulette" || state.conflict || state.saveBroken); }
 function nsPendSig(){ return JSON.stringify(Object.keys(NS.pend).sort().map(function(k){ return [k, NS.pend[k].want]; })); }
 function nsEval(){
   if (!NS.conn || !NS.sid || !state.liveId || !window.YaniLive || YaniLive.peekSessionId(state.liveId) !== NS.sid) return;
@@ -10588,12 +10602,16 @@ function liveDiaPaint(){
 /* ---------- ダブルタップ ---------- */
 function liveDblAllowed(){
   if (typeof state === "undefined" || state.screen !== "game" || !state.liveId) return false;
-  if (state.modal || state.mergeFrom || state.pickCaller || state.roulette) return false;                 // モーダル表示中・合算中・宣言者選択中
+  if (state.modal || state.mergeFrom || state.pickCaller) return false;                 // モーダル表示中・合算中・宣言者選択中
   if (state.caller && (needsBlocker() || needsLoser())) return false;                                      // アサフ（負け）選択中
   return true;
 }
 (function(){
   var down = null, last = { id: "", t: 0, x: 0, y: 0 }, armed = null;
+  var photoTimer = 0;
+  function cancelPhoto(){clearTimeout(photoTimer);photoTimer=0;}
+  document.addEventListener("pointerdown",cancelPhoto,true);
+  window.addEventListener("resize",cancelPhoto);
   function seat(e){ return e.target && e.target.closest && e.target.closest(".score-cell[data-pid],.lc[data-pid]"); }
   /* 画面は「2回目のタップに続くクリック」の後に開く（先に開くと、そのクリックがモーダルの背景に当たって即閉じることがある） */
   function fire(){
@@ -10614,6 +10632,17 @@ function liveDblAllowed(){
       return;
     }
     last = { id: d.id, t: now, x: e.clientX, y: e.clientY };
+    // 写真の単押しは共通QR。二度押しと結果入力を優先する
+    var photo=s.querySelector(".yc-avatar"), game=state.liveId;
+    if(!photo || state.caller || state.result || s.hasAttribute("onclick") || !liveDblAllowed()) return;
+    var r=photo.getBoundingClientRect();
+    if(Math.abs(e.clientX-r.left-r.width/2)>Math.max(18,r.width/2) ||
+       Math.abs(e.clientY-r.top-r.height/2)>Math.max(18,r.height/2)) return;
+    photoTimer=setTimeout(function(){
+      if(game===state.liveId && !state.caller && !state.result && liveDblAllowed() && last.t===now){
+        last.t=0;openLiveQr();
+      }
+    },400);
   }, true);
 })();
 
